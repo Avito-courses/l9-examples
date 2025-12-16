@@ -1,0 +1,17 @@
+apiVersion: 1
+
+datasources:
+  - name: Elasticsearch
+    type: elasticsearch
+    uid: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    isDefault: true
+    editable: true
+    jsonData:
+      index: pizzeria-logs-*
+      timeField: "@timestamp"
+      esVersion: "8.0.0"
+      logMessageField: log_message
+      logLevelField: log_level
+

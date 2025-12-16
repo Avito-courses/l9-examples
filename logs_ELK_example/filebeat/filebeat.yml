@@ -1,0 +1,21 @@
+filebeat.inputs:
+  - type: log
+    enabled: true
+    paths:
+      - /var/log/pizzeria/app.log
+    json.keys_under_root: true
+    json.add_error_key: true
+    fields:
+      service: pizzeria
+      environment: production
+    fields_under_root: true
+
+output.logstash:
+  hosts: ["logstash:5044"]
+  enabled: true
+  worker: 1
+  bulk_max_size: 2048
+
+logging.level: info
+logging.to_stderr: true
+

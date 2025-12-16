@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector:0.91.0
+    container_name: otel-collector
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+    depends_on:
+      - jaeger
+    networks:
+      - tracing-network
+
+  service1:
+    build:
+      context: .
+      dockerfile: Dockerfile.service1
+    container_name: service1
+    ports:
+      - "8083:8080"
+    environment:
+      - PORT=8080
+      - SERVICE2_URL=http://service2:8084
+      - OTEL_COLLECTOR_URL=otel-collector:4317
+    depends_on:
+      - service2
+      - otel-collector
+    networks:
+      - tracing-network
+
+  service2:
+    build:
+      context: .
+      dockerfile: Dockerfile.service2
+    container_name: service2
+    ports:
+      - "8084:8084"
+    environment:
+      - PORT=8084
+      - SERVICE3_URL=http://service3:8085
+      - OTEL_COLLECTOR_URL=otel-collector:4317
+    depends_on:
+      - service3
+      - otel-collector
+    networks:
+      - tracing-network
+
+  service3:
+    build:
+      context: .
+      dockerfile: Dockerfile.service3
+    container_name: service3
+    ports:
+      - "8085:8085"
+    environment:
+      - PORT=8085
+      - OTEL_COLLECTOR_URL=otel-collector:4317
+    depends_on:
+      - otel-collector
+    networks:
+      - tracing-network
+
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: jaeger
+    ports:
+      - "16686:16686"
+      - "14250:14250"
+    environment:
+      - COLLECTOR_ZIPKIN_HOST_PORT=:9411
+    networks:
+      - tracing-network
+
+networks:
+  tracing-network:
+    driver: bridge

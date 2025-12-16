@@ -1,0 +1,95 @@
+version: '3.8'
+
+services:
+  pizzeria:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pizzeria-ch
+    ports:
+      - "8081:8080"
+    environment:
+      - PORT=8080
+      - LOG_FILE=/var/log/pizzeria/app.log
+    volumes:
+      - pizzeria-logs:/var/log/pizzeria
+    networks:
+      - pizzeria-network
+
+  vector:
+    image: timberio/vector:0.34.0-alpine
+    container_name: vector-ch
+    command: ["--config", "/etc/vector/vector.toml"]
+    volumes:
+      - ./vector.toml:/etc/vector/vector.toml:ro
+      - pizzeria-logs:/var/log/pizzeria:ro
+      - vector-data:/var/lib/vector
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - pizzeria-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "vector", "validate", "/etc/vector/vector.toml"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    container_name: clickhouse
+    ports:
+      - "8123:8123"  # HTTP interface
+      - "9000:9000"  # Native protocol
+    environment:
+      - CLICKHOUSE_DB=pizzeria_logs
+      - CLICKHOUSE_USER=default
+      - CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./clickhouse/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+      - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
+    networks:
+      - pizzeria-network
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana-ch
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_INSTALL_PLUGINS=grafana-clickhouse-datasource
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+    networks:
+      - pizzeria-network
+    restart: on-failure
+
+volumes:
+  clickhouse-data:
+  grafana-data:
+  pizzeria-logs:
+  vector-data:
+
+networks:
+  pizzeria-network:
+    driver: bridge

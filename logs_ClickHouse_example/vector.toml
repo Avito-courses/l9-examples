@@ -1,0 +1,63 @@
+[sources.pizzeria_logs]
+type = "file"
+include = ["/var/log/pizzeria/app.log"]
+read_from = "beginning"
+fingerprint.strategy = "device_and_inode"
+
+[transforms.parse_and_enrich]
+type = "remap"
+inputs = ["pizzeria_logs"]
+source = '''
+  . = parse_json!(.message)
+  .log_level = del(.level)
+  .log_message = del(.msg)
+  del(.ts)
+  
+  .timestamp = now()
+  .timestamp_dt = now()
+  .processed_at = format_timestamp!(now(), format: "%+")
+  .service = "pizzeria"
+  .environment = "production"
+  .added_by_logstash = "true"
+  
+  if !exists(.log_level) { .log_level = "info" }
+  if !exists(.log_message) { .log_message = "" }
+  if !exists(.caller) { .caller = "" }
+  if !exists(.id) { .id = 0 }
+  if !exists(.name) { .name = "" }
+  if !exists(.price) { .price = 0.0 }
+  if !exists(.method) { .method = "" }
+  
+  .host_name = get_hostname!()
+  
+  file_path, err = to_string(.file)
+  .log_file_path = if err == null { file_path } else { "" }
+  
+  offset_val, err = to_int(.offset)
+  .log_offset = if err == null { offset_val } else { 0 }
+  
+  del(.source_type)
+  del(.file)
+  del(.offset)
+  del(.message)
+'''
+
+[sinks.clickhouse]
+type = "clickhouse"
+inputs = ["parse_and_enrich"]
+endpoint = "http://clickhouse:8123"
+database = "pizzeria_logs"
+table = "logs"
+compression = "gzip"
+skip_unknown_fields = true
+
+batch.max_events = 1000
+batch.timeout_secs = 5
+
+buffer.type = "disk"
+buffer.max_size = 268435488
+buffer.when_full = "block"
+
+request.retry_attempts = 3
+request.retry_initial_backoff_secs = 1
+request.retry_max_duration_secs = 10

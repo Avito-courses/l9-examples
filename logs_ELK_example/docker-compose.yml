@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  pizzeria:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pizzeria
+    ports:
+      - "8080:8080"
+    environment:
+      - PORT=8080
+      - LOG_FILE=/var/log/pizzeria/app.log
+    volumes:
+      - pizzeria-logs:/var/log/pizzeria
+    networks:
+      - pizzeria-network
+
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.11.0
+    container_name: filebeat
+    user: root
+    volumes:
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - pizzeria-logs:/var/log/pizzeria:ro
+    depends_on:
+      logstash:
+        condition: service_healthy
+    networks:
+      - pizzeria-network
+    command: >
+      sh -c "
+      echo 'Waiting for Logstash to be ready...' &&
+      sleep 5 &&
+      filebeat -e -strict.perms=false
+      "
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.11.0
+    container_name: logstash
+    volumes:
+      - ./logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ./logstash/config:/usr/share/logstash/config:ro
+    ports:
+      - "5044:5044"
+      - "9600:9600"
+    environment:
+      - "LS_JAVA_OPTS=-Xmx256m -Xms256m"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9600/_node/stats || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 20s
+    networks:
+      - pizzeria-network
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.0
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - pizzeria-network
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_INSTALL_PLUGINS=elasticsearch
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    networks:
+      - pizzeria-network
+
+volumes:
+  elasticsearch-data:
+  grafana-data:
+  pizzeria-logs:
+
+networks:
+  pizzeria-network:
+    driver: bridge
+
